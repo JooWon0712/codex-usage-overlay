@@ -16,10 +16,10 @@ namespace PersonalUsageOverlay
             return CalculateBounds(client, scale, preferences, anchor, out badgeScale);
         }
 
-        public static Rectangle CalculateBounds(Rectangle client, float scale, Preferences preferences, TitleAnchorObservation anchor, out float badgeScale)
+        public static Rectangle CalculateBounds(Rectangle client, float scale, Preferences preferences, TitleAnchorObservation anchor, out float badgeScale,
+            UsagePresentation presentation = null)
         {
-            var layout = preferences.BadgeLayout == null ? new BadgeLayoutSettings() : preferences.BadgeLayout.Copy();
-            layout.Normalize();
+            var layout = BadgeLayoutSettings.ForPresentation(preferences.BadgeLayout, presentation);
             badgeScale = scale;
             if (preferences.Position != "sidebar")
             {
@@ -52,7 +52,7 @@ namespace PersonalUsageOverlay
             badgeScale = dpiScale;
             if (layout.StackedDetail)
             {
-                // Scale both periods together while keeping the text readable.
+                // Scale both services together while keeping the text readable.
                 float minimumScale = dpiScale * MinimumStackedScale;
                 float fitted = Math.Min((float)space.Width / layout.Width, (float)space.Height / layout.Height);
                 badgeScale = Math.Min(dpiScale, Math.Max(minimumScale, fitted));

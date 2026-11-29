@@ -10,7 +10,10 @@ namespace PersonalUsageOverlay
         }
 
         public const string Changes =
-            "1.2.3\r\n"
+            "1.2.4\r\n"
+            + "• Claude Code의 max / max_20x 요금제를 Ultra로 표시합니다. 5시간 한도가 없는 계정은 상세형과 간결형 모두 주간 세션만 표시합니다.\r\n"
+            + "• CLI 조회에서 한도 목록이 누락되면 제한 시간에 여유가 있을 때 한 번 더 조회합니다.\r\n\r\n"
+            + "1.2.3\r\n"
             + "• 다른 앱을 사용 중에도 화면에 보이는 Codex 창 위에 오버레이를 표시합니다. 다른 창이 겹치면 배지도 함께 가려집니다.\r\n"
             + "• 배지의 형식 전환 화살표도 Codex 창의 순서를 따릅니다.\r\n\r\n"
             + "1.2.2\r\n"

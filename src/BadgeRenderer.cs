@@ -172,7 +172,7 @@ namespace PersonalUsageOverlay
             BadgeLayoutSettings layout, ServiceIcons icons = null)
         {
             theme = theme ?? VisualTheme.Dark;
-            var normalized = NormalizeLayout(layout);
+            var normalized = BadgeLayoutSettings.ForPresentation(layout, presentation);
             var colors = BadgeTextColors.Resolve(theme, normalized.BackgroundTransparency, SystemInformation.HighContrast);
             return RenderTextBitmap(size, scale, theme, presentation, normalized, colors, icons);
         }
@@ -195,7 +195,7 @@ namespace PersonalUsageOverlay
             BadgeLayoutSettings layout, ServiceIcons icons = null)
         {
             theme = theme ?? VisualTheme.Dark;
-            var normalized = NormalizeLayout(layout);
+            var normalized = BadgeLayoutSettings.ForPresentation(layout, presentation);
             var colors = BadgeTextColors.Resolve(theme, normalized.BackgroundTransparency, SystemInformation.HighContrast);
             return RenderGlyphBitmap(size, scale, theme, presentation, normalized, colors, icons);
         }
@@ -217,13 +217,6 @@ namespace PersonalUsageOverlay
                 return bitmap;
             }
             catch { bitmap.Dispose(); throw; }
-        }
-
-        private static BadgeLayoutSettings NormalizeLayout(BadgeLayoutSettings layout)
-        {
-            var normalized = layout == null ? new BadgeLayoutSettings() : layout.Copy();
-            normalized.Normalize();
-            return normalized;
         }
 
         internal static int ShadowOffsetY(float scale)
@@ -307,7 +300,7 @@ namespace PersonalUsageOverlay
             if (Single.IsNaN(scale) || Single.IsInfinity(scale) || scale <= 0)
                 scale = 1f;
             theme = theme ?? VisualTheme.Dark;
-            BadgeLayoutSettings normalized = NormalizeLayout(layout);
+            BadgeLayoutSettings normalized = BadgeLayoutSettings.ForPresentation(layout, presentation);
             double physicalWidth = (double)normalized.Width * scale;
             double physicalHeight = (double)normalized.Height * scale;
             if (physicalWidth > Int32.MaxValue || physicalHeight > Int32.MaxValue
@@ -339,7 +332,7 @@ namespace PersonalUsageOverlay
 
         internal static Bitmap CreateSurfaceBitmap(Size size, float scale, VisualTheme theme, UsagePresentation presentation, BadgeLayoutSettings layout)
         {
-            var normalized = NormalizeLayout(layout);
+            var normalized = BadgeLayoutSettings.ForPresentation(layout, presentation);
             var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
             try
             {
@@ -396,8 +389,9 @@ namespace PersonalUsageOverlay
             {
                 var trackBounds = new RectangleF(layout.ContentPadding, layout.CodexHeight + BadgeLayoutSettings.DetailedClaudeMeterY,
                     layout.Width - 2 * layout.ContentPadding, layout.MeterHeight);
-                DrawMeter(g, canvas, scale, trackBounds, presentation.Claude.FiveHourRemaining, track, claude, edge);
-                trackBounds.Y += BadgeLayoutSettings.DetailedClaudePeriodStride;
+                if (layout.ShowClaudeFiveHour)
+                    DrawMeter(g, canvas, scale, trackBounds, presentation.Claude.FiveHourRemaining, track, claude, edge);
+                trackBounds.Y += layout.ClaudeWeeklyOffset;
                 DrawMeter(g, canvas, scale, trackBounds, presentation.Claude.WeeklyRemaining, track, claude, edge);
             }
         }
@@ -577,9 +571,11 @@ namespace PersonalUsageOverlay
                 return;
             }
 
-            DrawCompactQuota(g, Rectangle.FromLTRB(middle, codexBottom, right, split), CurrentSession, periodWidth, claude.FiveHourCompactAmount,
-                claude.FiveHourCompactReset, scale, claude.FiveHourRemaining.HasValue ? theme.Text : theme.Attention, theme.Muted);
-            DrawCompactQuota(g, Rectangle.FromLTRB(middle, split, right, claudeBottom), WeeklySession, periodWidth, claude.WeeklyCompactAmount,
+            if (layout.ShowClaudeFiveHour)
+                DrawCompactQuota(g, Rectangle.FromLTRB(middle, codexBottom, right, split), CurrentSession, periodWidth, claude.FiveHourCompactAmount,
+                    claude.FiveHourCompactReset, scale, claude.FiveHourRemaining.HasValue ? theme.Text : theme.Attention, theme.Muted);
+            int weeklyTop = layout.ShowClaudeFiveHour ? split : codexBottom;
+            DrawCompactQuota(g, Rectangle.FromLTRB(middle, weeklyTop, right, claudeBottom), WeeklySession, periodWidth, claude.WeeklyCompactAmount,
                 claude.WeeklyCompactReset, scale, claude.WeeklyRemaining.HasValue ? theme.Text : theme.Attention, theme.Muted);
         }
 

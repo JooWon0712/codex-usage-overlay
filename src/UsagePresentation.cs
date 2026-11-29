@@ -77,7 +77,7 @@ namespace PersonalUsageOverlay
             return CreatePreview(startedAt, TimeZoneInfo.Local);
         }
 
-        public static UsagePresentation CreatePreview(DateTimeOffset startedAt, TimeZoneInfo zone)
+        public static UsagePresentation CreatePreview(DateTimeOffset startedAt, TimeZoneInfo zone, bool claudeWeeklyOnly = false)
         {
             zone = zone ?? TimeZoneInfo.Local;
             var windows = new List<LimitWindow>
@@ -91,7 +91,7 @@ namespace PersonalUsageOverlay
             var reset = WeeklyResetText(windows, startedAt, zone, true);
             double remaining = windows[0].remainingPercent;
             return new UsagePresentation("주간 96% 남음", "갱신 " + TimeText(startedAt.ToString("o", CultureInfo.InvariantCulture), zone) + " · 예시",
-                reset, null, UsageTone.Normal, false, String.Empty, "Plus", ClaudeUsageDisplay.Example(startedAt, zone),
+                reset, null, UsageTone.Normal, false, String.Empty, "Plus", ClaudeUsageDisplay.Example(startedAt, zone, claudeWeeklyOnly),
                 remaining, remaining, String.Empty);
         }
 

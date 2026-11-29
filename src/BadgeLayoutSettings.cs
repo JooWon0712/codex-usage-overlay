@@ -41,27 +41,47 @@ namespace PersonalUsageOverlay
         public List<BadgeElement> Elements;
         internal bool ShowCodexReset { get { return OptionalVisible("weekly-reset"); } }
         internal bool ShowCountdown { get { return OptionalVisible("countdown"); } }
+        internal bool ShowClaudeFiveHour { get; private set; }
         internal bool StackedDetail { get { return ShowClaude && !Compact; } }
         internal int ContentPadding { get { return StackedDetail ? StackedDetailPadding : DetailedPadding; } }
         internal int HeaderHeight { get { return Compact ? CompactHeaderHeight : StackedDetail ? StackedDetailHeaderHeight : DetailedHeaderHeight; } }
         internal int CodexMeterY { get { return StackedDetail ? StackedCodexMeterY : DetailedCodexMeterY; } }
         internal int MeterHeight { get { return StackedDetail ? 4 : 3; } }
-        internal int CodexHeight { get { return Height - (ShowClaude ? (Compact ? CompactClaudeHeight : DetailedClaudeHeight) : 0); } }
+        internal int CodexHeight { get { return Compact ? HeaderHeight + CompactCodexBodyHeight : StackedDetail ? StackedCodexHeight : DetailedHeight; } }
+        internal int ClaudeWeeklyOffset { get { return ShowClaudeFiveHour ? DetailedClaudePeriodStride : 0; } }
 
         public BadgeLayoutSettings()
         {
+            ShowClaudeFiveHour = true;
             Elements = FixedElements(true, true);
         }
 
         public void Normalize()
         {
+            Normalize(showClaudeFiveHour: true);
+        }
+
+        internal static BadgeLayoutSettings ForPresentation(BadgeLayoutSettings settings, UsagePresentation presentation)
+        {
+            var layout = settings == null ? new BadgeLayoutSettings() : settings.Copy();
+            var claude = presentation == null ? null : presentation.Claude;
+            layout.Normalize(claude == null || !claude.FiveHourNotApplicable);
+            return layout;
+        }
+
+        private void Normalize(bool showClaudeFiveHour)
+        {
             // Only these choices migrate from the retired drag editor. Rebuild the
             // geometry without mutating any list/element retained by its caller.
             bool date = ShowCodexReset;
             bool countdown = ShowCountdown;
+            ShowClaudeFiveHour = showClaudeFiveHour;
             Width = Compact ? (ShowClaude ? CompactWidthWithClaude : date ? CompactWidthWithReset : CompactWidthWithoutReset) : DetailedWidth;
-            int codexHeight = Compact ? HeaderHeight + CompactCodexBodyHeight : StackedDetail ? StackedCodexHeight : DetailedHeight;
-            Height = codexHeight + (ShowClaude ? (Compact ? CompactClaudeHeight : DetailedClaudeHeight) : 0);
+            int codexHeight = CodexHeight;
+            int claudeHeight = Compact
+                ? (ShowClaudeFiveHour ? CompactClaudeHeight : CompactCodexBodyHeight + CompactClaudeBottomPadding)
+                : DetailedClaudeHeight - DetailedClaudePeriodStride + ClaudeWeeklyOffset;
+            Height = codexHeight + (ShowClaude ? claudeHeight : 0);
             int transparency = Math.Max(0, Math.Min(100, BackgroundTransparency));
             BackgroundTransparency = ((transparency + 5) / 10) * 10;
             // Keep the detailed display choices available when switching styles.
@@ -71,9 +91,10 @@ namespace PersonalUsageOverlay
                 int contentWidth = Width - 2 * ContentPadding;
                 Elements.Add(new BadgeElement { Key = "claude-heading", X = ContentPadding, Y = codexHeight + DetailedClaudeHeadingY,
                     Width = contentWidth, FontSize = 12.5f, Bold = true, Visible = true });
-                Elements.Add(new BadgeElement { Key = "claude-five-hour", X = ContentPadding, Y = codexHeight + DetailedClaudeQuotaY,
-                    Width = contentWidth, FontSize = 12, Visible = true });
-                Elements.Add(new BadgeElement { Key = "claude-weekly", X = ContentPadding, Y = codexHeight + DetailedClaudeQuotaY + DetailedClaudePeriodStride,
+                if (ShowClaudeFiveHour)
+                    Elements.Add(new BadgeElement { Key = "claude-five-hour", X = ContentPadding, Y = codexHeight + DetailedClaudeQuotaY,
+                        Width = contentWidth, FontSize = 12, Visible = true });
+                Elements.Add(new BadgeElement { Key = "claude-weekly", X = ContentPadding, Y = codexHeight + DetailedClaudeQuotaY + ClaudeWeeklyOffset,
                     Width = contentWidth, FontSize = 12, Visible = true });
             }
         }
@@ -81,7 +102,7 @@ namespace PersonalUsageOverlay
         public BadgeLayoutSettings Copy()
         {
             var copy = new BadgeLayoutSettings { Width = Width, Height = Height, BackgroundTransparency = BackgroundTransparency,
-                ShowPlan = ShowPlan, ShowClaude = ShowClaude, Compact = Compact };
+                ShowPlan = ShowPlan, ShowClaude = ShowClaude, Compact = Compact, ShowClaudeFiveHour = ShowClaudeFiveHour };
             if (Elements == null)
             {
                 copy.Elements = null;

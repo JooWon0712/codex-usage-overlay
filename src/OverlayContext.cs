@@ -349,7 +349,7 @@ namespace PersonalUsageOverlay
             titleAnchor = Prefs.Position == "sidebar" ? null : titleTracker.GetOrRequest(target, rect, scale);
             anchorStatus = titleAnchor == null ? "sidebar" : titleAnchor.Status;
             float badgeScale;
-            var bounds = OverlayLayout.CalculateBounds(rect, scale, Prefs, titleAnchor, out badgeScale);
+            var bounds = OverlayLayout.CalculateBounds(rect, scale, Prefs, titleAnchor, out badgeScale, Presentation);
             if (bounds.Width < 80 || bounds.Height < 25)
             {
                 if (anchorStatus == "ok" || anchorStatus == "sidebar") anchorStatus = "no_space";

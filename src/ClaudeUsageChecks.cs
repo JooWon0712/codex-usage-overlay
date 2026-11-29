@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Web.Script.Serialization;
@@ -19,6 +20,7 @@ namespace PersonalUsageOverlay
             ReadFixtures(checks, now);
             CheckCompactStatus(checks, now);
             CheckSubscriptionPlan(checks, now);
+            CheckWeeklyOnly(checks, now);
             CheckCountdowns(checks);
             CheckMissingReset(checks, now);
             CheckPreviewAndLayout(checks, observed);
@@ -110,6 +112,61 @@ namespace PersonalUsageOverlay
             checks["claude_absent_or_unknown_subscription_is_ignored_without_hiding_usage"] =
                 unknown.PlanText == null && absent.PlanText == null && absent.HasSameDisplayAs(unknown)
                 && unknown.WeeklyCompactAmount == "68%";
+        }
+
+        private static void CheckWeeklyOnly(Dictionary<string, bool> checks, DateTimeOffset now)
+        {
+            string attempted = now.ToString("o", CultureInfo.InvariantCulture);
+            var snapshot = new ClaudeUsageSnapshot
+            {
+                status = "ok", subscriptionType = "ultra", attemptedAt = attempted, fiveHourNotApplicable = true,
+                weekly = new ClaudeUsageWindow { usedPercentage = 41, observedAt = attempted, resetsAt = now.AddDays(4).ToUnixTimeSeconds() }
+            };
+            var ultra = ClaudeUsageDisplay.FromAutomatic(snapshot, now, TimeZoneInfo.Utc);
+            checks["claude_confirmed_weekly_only_is_a_complete_ultra_refresh"] =
+                ultra.FiveHourNotApplicable && ultra.PlanText == "Ultra" && ultra.Status.StartsWith("자동 갱신 ", StringComparison.Ordinal)
+                && !ultra.FiveHourRemaining.HasValue && ultra.WeeklyRemaining == 59 && ultra.WeeklyCountdownText == "D-4";
+
+            snapshot.fiveHourNotApplicable = false;
+            var unknown = ClaudeUsageDisplay.FromAutomatic(snapshot, now, TimeZoneInfo.Utc);
+            snapshot.fiveHourNotApplicable = true;
+            snapshot.subscriptionType = "pro";
+            var pro = ClaudeUsageDisplay.FromAutomatic(snapshot, now, TimeZoneInfo.Utc);
+            snapshot.subscriptionType = "ultra";
+            snapshot.fiveHour = new ClaudeUsageWindow { usedPercentage = 0, observedAt = attempted };
+            var temporary = ClaudeUsageDisplay.FromAutomatic(snapshot, now, TimeZoneInfo.Utc);
+            checks["claude_missing_or_inconsistent_five_hour_metadata_does_not_hide_the_row"] =
+                !unknown.FiveHourNotApplicable && !pro.FiveHourNotApplicable && !temporary.FiveHourNotApplicable
+                && temporary.FiveHourRemaining == 100 && !ultra.HasSameDisplayAs(unknown);
+
+            var presentation = UsagePresentation.CreatePreview(now, TimeZoneInfo.Utc, claudeWeeklyOnly: true);
+            var preview = presentation.Claude;
+            checks["claude_weekly_only_preview_uses_sample_values_and_ultra_name"] =
+                preview.FiveHourNotApplicable && preview.PlanText == "Ultra" && preview.WeeklyRemaining == 59
+                && preview.Status.StartsWith("예시 · ", StringComparison.Ordinal);
+
+            var prefs = new Preferences { Position = "sidebar", BadgeLayout = new BadgeLayoutSettings { ShowClaude = true } };
+            prefs.BadgeLayout.Normalize();
+            var client = new Rectangle(0, 0, 1200, 800);
+            float scale;
+            var detailed = BadgeLayoutSettings.ForPresentation(prefs.BadgeLayout, presentation);
+            Rectangle detailedBounds = OverlayLayout.CalculateBounds(client, 1f, prefs, null, out scale, presentation);
+            checks["claude_weekly_only_detail_removes_current_session_and_moves_weekly_up"] =
+                detailed.Height == 164 && detailed.Elements.Find(element => element.Key == "claude-five-hour") == null
+                && ClaudePeriodFits(detailed, detailed.Elements.Find(element => element.Key == "claude-weekly"), detailed.CodexHeight)
+                && detailedBounds.Height == detailed.Height && detailedBounds.Bottom == client.Bottom - prefs.EffectiveSidebarBottomGap
+                && prefs.BadgeLayout.Height == 209;
+
+            prefs.BadgeLayout.Compact = true;
+            var anchor = new TitleAnchorObservation { Status = "ok", HeaderBounds = new Rectangle(200, 40, 990, 50),
+                TitleBounds = new Rectangle(240, 50, 300, 25) };
+            prefs.Position = Preferences.BelowTitle;
+            var compact = BadgeLayoutSettings.ForPresentation(prefs.BadgeLayout, presentation);
+            Rectangle compactBounds = OverlayLayout.CalculateBounds(client, 1f, prefs, anchor, out scale, presentation);
+            var normalCompact = BadgeLayoutSettings.ForPresentation(prefs.BadgeLayout, UsagePresentation.CreatePreview(now));
+            checks["claude_weekly_only_compact_keeps_title_position_and_reduces_badge_height"] =
+                compact.Height == 105 && normalCompact.Height == 117 && compactBounds.Height == compact.Height
+                && compactBounds.Top == anchor.HeaderBounds.Bottom + prefs.TitleGap && compactBounds.Width == compact.Width;
         }
 
         private static void CheckCountdowns(Dictionary<string, bool> checks)

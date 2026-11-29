@@ -16,6 +16,7 @@ namespace PersonalUsageOverlay
     {
         public string observedAt, attemptedAt, status, subscriptionType;
         public ClaudeUsageWindow fiveHour, weekly;
+        public bool fiveHourNotApplicable;
     }
 
     internal sealed class ClaudeUsageDisplay
@@ -30,10 +31,10 @@ namespace PersonalUsageOverlay
         public readonly string FiveHourCountdownText, WeeklyCountdownText;
         public readonly string SetupHint;
         public readonly double? FiveHourRemaining, WeeklyRemaining;
-        public readonly bool FiveHourIsPrevious, WeeklyIsPrevious;
+        public readonly bool FiveHourIsPrevious, WeeklyIsPrevious, FiveHourNotApplicable;
 
         private ClaudeUsageDisplay(string status, WindowDisplay fiveHour, WindowDisplay weekly, string compactStatus = null,
-            string setupHint = null, string planText = null)
+            string setupHint = null, string planText = null, bool fiveHourNotApplicable = false)
         {
             Status = status;
             FiveHour = fiveHour.Text;
@@ -42,6 +43,7 @@ namespace PersonalUsageOverlay
             WeeklyRemaining = weekly.Remaining;
             FiveHourIsPrevious = fiveHour.IsPrevious;
             WeeklyIsPrevious = weekly.IsPrevious;
+            FiveHourNotApplicable = fiveHourNotApplicable;
             FiveHourReset = fiveHour.Reset;
             WeeklyReset = weekly.Reset;
             FiveHourCompactAmount = fiveHour.CompactValue;
@@ -86,11 +88,12 @@ namespace PersonalUsageOverlay
                 default: return Unreadable;
             }
 
+            bool fiveHourNotApplicable = snapshot.subscriptionType == "ultra" && snapshot.fiveHourNotApplicable && snapshot.fiveHour == null;
             return new ClaudeUsageDisplay(status + " " + LocalTime(attempted, zone),
-                ReadAutomaticWindow("5시간", snapshot.fiveHour, attempted, now, zone),
+                fiveHourNotApplicable ? NoFiveHour : ReadAutomaticWindow("5시간", snapshot.fiveHour, attempted, now, zone),
                 ReadAutomaticWindow("주간", snapshot.weekly, attempted, now, zone, weekly: true),
                 snapshot.status == "unavailable" ? status : "한도 확인 불가",
-                planText: DisplayPlan(snapshot.subscriptionType));
+                planText: DisplayPlan(snapshot.subscriptionType), fiveHourNotApplicable: fiveHourNotApplicable);
         }
 
         private static string DisplayPlan(string subscriptionType)
@@ -125,21 +128,23 @@ namespace PersonalUsageOverlay
             return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out timestamp);
         }
 
-        internal static ClaudeUsageDisplay Example(DateTimeOffset startedAt, TimeZoneInfo zone)
+        internal static ClaudeUsageDisplay Example(DateTimeOffset startedAt, TimeZoneInfo zone, bool weeklyOnly = false)
         {
             var snapshot = new ClaudeUsageSnapshot
             {
                 observedAt = startedAt.ToString("o", CultureInfo.InvariantCulture),
-                fiveHour = new ClaudeUsageWindow { usedPercentage = 24, resetsAt = startedAt.AddHours(3).ToUnixTimeSeconds() },
+                fiveHour = weeklyOnly ? null : new ClaudeUsageWindow { usedPercentage = 24, resetsAt = startedAt.AddHours(3).ToUnixTimeSeconds() },
                 weekly = new ClaudeUsageWindow { usedPercentage = 41, resetsAt = startedAt.AddDays(4).ToUnixTimeSeconds() }
             };
-            return Create("예시 · " + LocalTime(startedAt, zone), snapshot, startedAt, zone, planText: "Pro");
+            return Create("예시 · " + LocalTime(startedAt, zone), snapshot, startedAt, zone,
+                planText: weeklyOnly ? "Ultra" : "Pro", fiveHourNotApplicable: weeklyOnly);
         }
 
         internal bool HasSameDisplayAs(ClaudeUsageDisplay prior)
         {
             return prior != null && Status == prior.Status && FiveHour == prior.FiveHour && Weekly == prior.Weekly
                 && FiveHourRemaining == prior.FiveHourRemaining && WeeklyRemaining == prior.WeeklyRemaining
+                && FiveHourNotApplicable == prior.FiveHourNotApplicable
                 && FiveHourIsPrevious == prior.FiveHourIsPrevious && WeeklyIsPrevious == prior.WeeklyIsPrevious
                 && FiveHourReset == prior.FiveHourReset && WeeklyReset == prior.WeeklyReset && CompactStatus == prior.CompactStatus
                 && FiveHourCompactAmount == prior.FiveHourCompactAmount && WeeklyCompactAmount == prior.WeeklyCompactAmount
@@ -149,11 +154,12 @@ namespace PersonalUsageOverlay
         }
 
         private static ClaudeUsageDisplay Create(string status, ClaudeUsageSnapshot snapshot, DateTimeOffset now, TimeZoneInfo zone,
-            string planText = null)
+            string planText = null, bool fiveHourNotApplicable = false)
         {
             return new ClaudeUsageDisplay(status,
                 ReadWindow("5시간", snapshot.fiveHour, now, zone),
-                ReadWindow("주간", snapshot.weekly, now, zone, weekly: true), "한도 확인 불가", planText: planText);
+                ReadWindow("주간", snapshot.weekly, now, zone, weekly: true), "한도 확인 불가", planText: planText,
+                fiveHourNotApplicable: fiveHourNotApplicable);
         }
 
         private static WindowDisplay ReadWindow(string label, ClaudeUsageWindow window, DateTimeOffset now, TimeZoneInfo zone,

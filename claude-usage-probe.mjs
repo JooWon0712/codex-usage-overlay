@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 4096;
 const TIMEOUT_MS = 20000;
+const USAGE_RETRY_MIN_REMAINING_MS = 8000;
 const PERIOD_KEYS = ['fiveHour', 'weekly'];
 const SUBSCRIPTION_TYPES = new Set(['free', 'pro', 'max', 'ultra', 'team', 'enterprise']);
 const AUTH_ARGS = ['--setting-sources', '', 'auth', 'status', '--json'];
@@ -75,7 +76,10 @@ function normalizeRows(rows, kind, group, nowMs) {
 }
 
 export function readUsageOutput(stdout, nowMs = Date.now()) {
-  const events = parseEvents(stdout);
+  return readUsageReport(parseEvents(stdout), nowMs)?.fresh ?? null;
+}
+
+function readUsageReport(events, nowMs) {
   if (events.some(event => !event || typeof event.type !== 'string')) return null;
   const results = events.filter(event => event.type === 'result');
   const result = results[0];
@@ -86,11 +90,16 @@ export function readUsageOutput(stdout, nowMs = Date.now()) {
     || Object.keys(result.modelUsage ?? {}).length !== 0) return null;
 
   const reports = events.filter(event => event.type === 'assistant' && event.usage_report != null);
-  const rows = reports[0]?.usage_report?.rate_limits?.limits;
-  if (reports.length !== 1 || !Array.isArray(rows)) return null;
+  if (reports.length !== 1) return null;
+  const rows = reports[0].usage_report.rate_limits?.limits;
+  if (rows === null) return { fresh: null, hasSessionRow: false, retryable: true };
+  if (!Array.isArray(rows)) return null;
   const fiveHour = normalizeRows(rows, 'session', 'session', nowMs);
   const weekly = normalizeRows(rows, 'weekly_all', 'weekly', nowMs);
-  return fiveHour || weekly ? { fiveHour, weekly } : null;
+  return {
+    fresh: fiveHour || weekly ? { fiveHour, weekly } : null,
+    hasSessionRow: rows.some(row => row?.kind === 'session' || row?.group === 'session'),
+  };
 }
 
 function parseEvents(stdout) {
@@ -105,14 +114,27 @@ function storedWindow(window, nowMs) {
   return { usedPercentage: window.usedPercentage, resetsAt: window.resetsAt, observedAt: new Date(observedMs).toISOString() };
 }
 
-export function makeSnapshot({ fresh, previous, accountKey, subscriptionType, status, attemptedMs, nowMs }) {
+export function makeSnapshot({ fresh, previous, accountKey, subscriptionType, status, attemptedMs, nowMs,
+  fiveHourNotApplicable, hasSessionRow }) {
   const result = { attemptedAt: new Date(attemptedMs).toISOString(), status };
   if (accountKey) result.accountKey = accountKey;
   const plan = normalizeSubscriptionType(subscriptionType);
   if (accountKey && plan && (status === 'ok' || status === 'partial' || status === 'unavailable'))
     result.subscriptionType = plan;
+  const previousPlan = normalizeSubscriptionType(previous?.subscriptionType);
+  const sameAccount = accountKey && previous?.accountKey === accountKey;
+  const canReuse = sameAccount && (!plan || !previousPlan || plan === previousPlan);
+  const confirmedAbsent = status === 'ok' && fresh?.weekly && fiveHourNotApplicable === true;
+  const previouslyAbsent = status === 'unavailable' && !fresh && sameAccount
+    && previousPlan === 'ultra' && previous?.fiveHourNotApplicable === true;
+  if (result.subscriptionType === 'ultra' && !hasSessionRow && !fresh?.fiveHour && (confirmedAbsent || previouslyAbsent))
+    result.fiveHourNotApplicable = true;
   for (const key of PERIOD_KEYS) {
-    const last = accountKey && previous?.accountKey === accountKey ? storedWindow(previous[key], nowMs) : null;
+    if (key === 'fiveHour' && result.fiveHourNotApplicable) {
+      result[key] = null;
+      continue;
+    }
+    const last = canReuse ? storedWindow(previous[key], nowMs) : null;
     result[key] = fresh?.[key] ?? last;
   }
   return result;
@@ -182,7 +204,9 @@ function readAuthentication(stdout) {
   const accountKey = typeof id === 'string' && id.trim()
     ? createHash('sha256').update(JSON.stringify([id.trim().toLowerCase(), auth.orgId ?? null, auth.configDirectory ?? null])).digest('hex')
     : null;
-  return { accountKey, subscriptionType: normalizeSubscriptionType(auth.subscriptionType) };
+  const subscriptionType = normalizeSubscriptionType(auth.subscriptionType);
+  const isLegacyUltra = subscriptionType === 'max' && auth.planTier === 'max_20x';
+  return { accountKey, subscriptionType: isLegacyUltra ? 'ultra' : subscriptionType };
 }
 
 export async function collectUsage(executable, env, deadline, run = capture, now = Date.now) {
@@ -194,18 +218,29 @@ export async function collectUsage(executable, env, deadline, run = capture, now
   const auth = readAuthentication(before.stdout);
   if (!auth) return { status: parseJson(before.stdout)?.loggedIn !== undefined ? 'auth-required' : 'unavailable' };
 
-  const usage = await run(executable, USAGE_ARGS, env, deadline);
-  if (parseEvents(usage.stdout).some(event => event?.type === 'assistant' && event.error === 'authentication_failed'))
-    return { status: 'auth-required' };
-  const fresh = usage.code === 0 ? readUsageOutput(usage.stdout, now()) : null;
+  let report = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const usage = await run(executable, USAGE_ARGS, env, deadline);
+    const events = parseEvents(usage.stdout);
+    if (events.some(event => event?.type === 'assistant' && event.error === 'authentication_failed'))
+      return { status: 'auth-required' };
+    const observed = now();
+    report = usage.code === 0 ? readUsageReport(events, observed) : null;
+    if (!report?.retryable || deadline - observed < USAGE_RETRY_MIN_REMAINING_MS) break;
+  }
   const after = await run(executable, AUTH_ARGS, env, deadline);
   const confirmed = readAuthentication(after.stdout);
   if (!confirmed) return { status: parseJson(after.stdout)?.loggedIn !== undefined ? 'auth-required' : 'unavailable' };
   if (auth.accountKey !== confirmed.accountKey) return { status: 'unavailable' };
-  const observation = { fresh, accountKey: auth.accountKey, status: !fresh ? 'unavailable' : (fresh.fiveHour && fresh.weekly ? 'ok' : 'partial') };
-  if (auth.accountKey && auth.subscriptionType && auth.subscriptionType === confirmed.subscriptionType
-    && before.code === 0 && after.code === 0)
-    observation.subscriptionType = auth.subscriptionType;
+  const plan = auth.accountKey && auth.subscriptionType === confirmed.subscriptionType
+    && before.code === 0 && after.code === 0 ? auth.subscriptionType : null;
+  const fresh = report?.fresh ?? null;
+  const fiveHourNotApplicable = plan === 'ultra' && fresh?.weekly != null && !report.hasSessionRow;
+  const complete = fresh?.weekly && (fresh.fiveHour || fiveHourNotApplicable);
+  const observation = { fresh, accountKey: auth.accountKey, status: !fresh ? 'unavailable' : complete ? 'ok' : 'partial' };
+  if (plan) observation.subscriptionType = plan;
+  if (fiveHourNotApplicable) observation.fiveHourNotApplicable = true;
+  if (report?.hasSessionRow) observation.hasSessionRow = true;
   return observation;
 }
 

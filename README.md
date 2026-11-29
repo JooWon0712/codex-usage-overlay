@@ -1,6 +1,6 @@
 # Codex Usage Overlay
 
-Windows용 Codex 데스크톱 앱 위에서 **계정의 남은 사용 한도**를 보는 포터블 도구입니다. Codex의 주간 한도와 선택한 경우 Claude Code의 5시간·주간 한도를 표시합니다.
+Windows용 Codex 데스크톱 앱 위에서 **계정의 남은 사용 한도**를 보는 포터블 도구입니다. Codex의 주간 한도와 선택한 경우 Claude Code 계정에 적용되는 한도를 표시합니다.
 
 [Windows x64 포터블 ZIP 다운로드](https://github.com/JooWon0712/codex-usage-overlay/releases/latest/download/codex-usage-overlay-windows-x64.zip) · [최신 릴리스와 검증 파일](https://github.com/JooWon0712/codex-usage-overlay/releases/latest)
 
@@ -64,6 +64,10 @@ ZIP을 푼 폴더를 그대로 사용합니다. 실행 중에는 작업 표시�
 1. Windows용 Claude Code CLI를 설치하고 Claude 구독 계정으로 로그인합니다. [Windows 설치 안내](https://code.claude.com/docs/en/setup#install-on-native-windows)
 2. 오버레이 설정에서 **Claude Code → 한도 표시**를 켭니다. CLI의 구조화된 `/usage`로 **현재 세션**과 **주간 세션**을 조회합니다. 자동 조회기는 Windows 네이티브 CLI 2.1.273 이상의 2.x 버전을 대상으로 합니다. [Claude Code 사용량 보고서](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)
 3. Claude 항목 아래에서 마지막 갱신 상태나 로그인 안내를 확인합니다. **조회 기록**과 **지금 갱신** 버튼은 Codex 조회에 사용합니다.
+
+CLI가 `max`와 `max_20x`를 함께 반환하면 Ultra로 표시합니다. 정상 조회에 전체 모델 주간 한도만 있으면 주간 세션 한 줄을 표시합니다. 임시 5시간 한도가 있으면 현재 세션도 표시합니다. [Anthropic Ultra 안내](https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan)
+
+CLI 조회는 성공했지만 한도 목록이 누락되면, 제한 시간에 여유가 있을 때 한 번 더 조회합니다. 그래도 값을 읽지 못하면 조회 실패로 표시합니다.
 
 기능을 켜면 즉시 확인하고, 일반적으로 조회 완료 후 **15분 뒤** 다시 확인합니다. 오버레이가 실행 중이면 Codex 창 활성 여부와 별개로 동작합니다. 절전 복귀 때 조회 예정 시각이 지났으면 다시 확인하고, 실패가 이어지면 간격을 최대 60분까지 늘립니다. 요금제는 조회 전후의 CLI 인증 상태에서 같은 계정과 같은 값을 확인했을 때 표시합니다.
 
@@ -153,7 +157,7 @@ v1.2.0 준비 과정에서 **자체 검사 662개, Node 검사 60개, 패키징 
 
 ```powershell
 $repo = 'JooWon0712/codex-usage-overlay'
-$tag = 'v1.2.3'
+$tag = 'v1.2.4'
 $sourceSha = 'SOURCE_COMMIT_FROM_RELEASE_NOTES'
 $zipName = 'codex-usage-overlay-windows-x64.zip'
 $bundle = 'codex-usage-overlay.intoto.jsonl'

@@ -93,6 +93,36 @@ test('snapshots store a recognized current plan independently of quota availabil
   ]) assert.equal(Object.hasOwn(makeSnapshot({ ...current, ...invalid }), 'subscriptionType'), false);
 });
 
+test('snapshots do not reuse prior limits after a confirmed plan change on the same account', () => {
+  const previous = { ...readUsageOutput(output([fiveHour, weekly]), now), accountKey: 'same', subscriptionType: 'pro' };
+  const current = { previous, accountKey: 'same', subscriptionType: 'ultra', attemptedMs: now + 1000, nowMs: now + 1000 };
+  const failed = makeSnapshot({ ...current, status: 'unavailable' });
+  assert.equal(failed.fiveHour, null);
+  assert.equal(failed.weekly, null);
+  assert.equal(Object.hasOwn(failed, 'fiveHourNotApplicable'), false);
+  const fresh = readUsageOutput(output([weekly]), now + 1000);
+  const confirmed = makeSnapshot({ ...current, fresh, status: 'ok', fiveHourNotApplicable: true });
+  assert.equal(confirmed.fiveHour, null);
+  assert.deepEqual(confirmed.weekly, fresh.weekly);
+  assert.equal(confirmed.fiveHourNotApplicable, true);
+});
+
+test('snapshots only retain an absent session through failure on the same confirmed Ultra account', () => {
+  const previous = {
+    ...readUsageOutput(output([weekly]), now), accountKey: 'same', subscriptionType: 'ultra', fiveHourNotApplicable: true,
+  };
+  const current = { previous, accountKey: 'same', subscriptionType: 'ultra', status: 'unavailable', attemptedMs: now + 1000, nowMs: now + 1000 };
+  const retry = makeSnapshot(current);
+  assert.equal(retry.fiveHourNotApplicable, true);
+  assert.equal(retry.fiveHour, null);
+  assert.deepEqual(retry.weekly, previous.weekly);
+  for (const change of [
+    { accountKey: 'other' }, { accountKey: null }, { subscriptionType: null }, { subscriptionType: 'pro' },
+    { hasSessionRow: true }, { status: 'partial', fresh: readUsageOutput(output([weekly]), now + 1000) },
+    { previous: { ...previous, subscriptionType: null } }, { previous: { ...previous, fiveHourNotApplicable: false } },
+  ]) assert.equal(Object.hasOwn(makeSnapshot({ ...current, ...change }), 'fiveHourNotApplicable'), false);
+});
+
 test('probe removes credentials and provider overrides only from its child environment', () => {
   const env = { Path: 'example', anthropic_api_key: 'sample', ANTHROPIC_BASE_URL: 'example',
     CLAUDE_CODE_OAUTH_TOKEN: 'opaque', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
@@ -105,7 +135,8 @@ test('probe removes credentials and provider overrides only from its child envir
 test('probe only issues the official /usage command after checking the version and native login', async () => {
   const ok = stdout => ({ code: 0, stdout });
   const version = ok('2.1.326 (Claude Code)\n');
-  const login = (email, subscriptionType) => ok(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email, orgId: 'fixture', subscriptionType }));
+  const login = (email, subscriptionType, planTier) =>
+    ok(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email, orgId: 'fixture', subscriptionType, planTier }));
   const report = ok(output([fiveHour, weekly]));
   const first = login('sample-one@example.invalid');
   const schedule = async (...responses) => {
@@ -135,6 +166,46 @@ test('probe only issues the official /usage command after checking the version a
   const partial = await schedule(version, max, ok(output([weekly])), max);
   assert.equal(partial.status.status, 'partial');
   assert.equal(partial.status.subscriptionType, 'max');
+  const ultra = login('sample-one@example.invalid', 'ultra');
+  const weeklyOnly = await schedule(version, ultra, ok(output([weekly])), ultra);
+  assert.equal(weeklyOnly.status.status, 'ok');
+  assert.equal(weeklyOnly.status.fiveHourNotApplicable, true);
+  assert.equal(weeklyOnly.status.fresh.fiveHour, null);
+  const legacyUltra = login('sample-one@example.invalid', 'max', 'max_20x');
+  for (const finalLogin of [legacyUltra, ultra]) {
+    const renamed = await schedule(version, legacyUltra, ok(output([weekly])), finalLogin);
+    assert.deepEqual(renamed.status, weeklyOnly.status);
+  }
+  const temporarySession = await schedule(version, legacyUltra, report, legacyUltra);
+  assert.equal(temporarySession.status.status, 'ok');
+  assert.equal(temporarySession.status.subscriptionType, 'ultra');
+  assert.equal(temporarySession.status.fresh.fiveHour.usedPercentage, 2);
+  assert.equal(Object.hasOwn(temporarySession.status, 'fiveHourNotApplicable'), false);
+  for (const [plan, tier] of [['max', 'max_5x'], ['pro', 'max_20x']]) {
+    const nonUltraLogin = login('sample-one@example.invalid', plan, tier);
+    const nonUltra = await schedule(version, nonUltraLogin, ok(output([weekly])), nonUltraLogin);
+    assert.equal(nonUltra.status.status, 'partial');
+    assert.equal(nonUltra.status.subscriptionType, plan);
+    assert.equal(Object.hasOwn(nonUltra.status, 'fiveHourNotApplicable'), false);
+  }
+  const unstarted = await schedule(version, ultra, ok(output([{ ...fiveHour, percent: 0, resets_at: null }, weekly])), ultra);
+  assert.equal(unstarted.status.status, 'ok');
+  assert.equal(unstarted.status.fresh.fiveHour.usedPercentage, 0);
+  assert.equal(Object.hasOwn(unstarted.status, 'fiveHourNotApplicable'), false);
+  for (const rows of [[{ kind: 'session' }], [{ group: 'session' }], [fiveHour, fiveHour]]) {
+    const unusableSession = await schedule(version, ultra, ok(output([...rows, weekly])), ultra);
+    assert.equal(unusableSession.status.status, 'partial');
+    assert.equal(unusableSession.status.hasSessionRow, true);
+    assert.equal(Object.hasOwn(unusableSession.status, 'fiveHourNotApplicable'), false);
+  }
+  const unavailableWithSession = await schedule(version, ultra, ok(output([{ kind: 'session' }])), ultra);
+  assert.equal(unavailableWithSession.status.status, 'unavailable');
+  assert.equal(unavailableWithSession.status.hasSessionRow, true);
+  for (const [before, after] of [[pro, pro], [pro, ultra], [ultra, pro]]) {
+    const nonUltra = await schedule(version, before, ok(output([weekly])), after);
+    assert.equal(nonUltra.status.status, 'partial');
+    assert.equal(Object.hasOwn(nonUltra.status, 'fiveHourNotApplicable'), false);
+  }
   const unavailable = await schedule(version, pro, ok(output([])), pro);
   assert.equal(unavailable.status.status, 'unavailable');
   assert.equal(unavailable.status.fresh, null);
@@ -167,6 +238,51 @@ test('probe only issues the official /usage command after checking the version a
   assert.deepEqual(expired.status, { status: 'auth-required' });
   const conflicting = await schedule(version, pro, ok(authError + report.stdout));
   assert.deepEqual(conflicting.status, { status: 'auth-required' });
+});
+
+test('probe retries a transient null quota report once within the existing deadline', async () => {
+  const deadline = now + 20_000;
+  const login = JSON.stringify({
+    loggedIn: true, authMethod: 'claude.ai', email: 'sample-one@example.invalid', orgId: 'fixture',
+    subscriptionType: 'max', planTier: 'max_20x',
+  });
+  for (const { name, reports, remainingMs, expectedStatus } of [
+    { name: 'weekly data returned', reports: [null, [weekly]], remainingMs: 8_000, expectedStatus: 'ok' },
+    { name: 'two null reports', reports: [null, null], remainingMs: 15_000, expectedStatus: 'unavailable' },
+    { name: 'budget too short', reports: [null], remainingMs: 7_999, expectedStatus: 'unavailable' },
+    { name: 'actual empty report', reports: [[]], remainingMs: 15_000, expectedStatus: 'unavailable' },
+  ]) {
+    const calls = [];
+    let clock = now;
+    let attempts = 0;
+    const observation = await collectUsage('synthetic launcher', {}, deadline, async (_, args, _env, callDeadline) => {
+      assert.equal(callDeadline, deadline, name);
+      if (args.includes('--version')) {
+        calls.push('version');
+        return { code: 0, stdout: '2.1.326 (Claude Code)\n' };
+      }
+      if (args.includes('auth')) {
+        calls.push('auth');
+        return { code: 0, stdout: login };
+      }
+      assert.equal(args.at(-1), '/usage', name);
+      assert.ok(attempts < reports.length, name);
+      calls.push('usage');
+      clock = deadline - remainingMs;
+      return { code: 0, stdout: output(reports[attempts++]) };
+    }, () => clock);
+    assert.deepEqual(calls, ['version', 'auth', ...reports.map(() => 'usage'), 'auth'], name);
+    assert.equal(observation.status, expectedStatus, name);
+    assert.equal(observation.subscriptionType, 'ultra', name);
+    if (expectedStatus === 'ok') {
+      assert.equal(observation.fiveHourNotApplicable, true, name);
+      assert.equal(observation.fresh.fiveHour, null, name);
+      assert.equal(observation.fresh.weekly.usedPercentage, weekly.percent, name);
+    } else {
+      assert.equal(Object.hasOwn(observation, 'fiveHourNotApplicable'), false, name);
+      assert.equal(observation.fresh, null, name);
+    }
+  }
 });
 
 test('scheduler requires start signal before writing, and missing CLI returns a failure snapshot', t => {

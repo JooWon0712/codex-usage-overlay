@@ -12,6 +12,7 @@ namespace PersonalUsageOverlay
         public static void Run(Dictionary<string, bool> checks)
         {
             CheckInMemorySettingsBindings(checks);
+            CheckUltraPreviewBindings(checks);
             CheckFormatBindings(checks);
             CheckPreviewCanvasBindings(checks);
             CheckTransparencyBindings(checks);
@@ -149,6 +150,28 @@ namespace PersonalUsageOverlay
                     && status.Bottom <= setupHint.Top && intro.Text == introText
                     && introText.Contains("CLI") && introText.Contains("15분") && setupHint.Text.Length == 0
                     && setupHintsMatch && ReferenceEquals(preview.Presentation, cachedPreview);
+            }
+        }
+
+        private static void CheckUltraPreviewBindings(Dictionary<string, bool> checks)
+        {
+            var host = new SettingsPreviewHost(VisualTheme.Dark);
+            host.Prefs.BadgeLayout.ShowClaude = true;
+            DateTimeOffset now = host.StartedAt;
+            using (var window = new SettingsWindow(host, 1f))
+            {
+                BadgePreview preview = Field<BadgePreview>(window, "preview");
+                var example = preview.Presentation;
+                var sample = new ClaudeUsageSnapshot { status = "ok", attemptedAt = now.ToString("o"),
+                    subscriptionType = "ultra", fiveHourNotApplicable = true,
+                    weekly = new ClaudeUsageWindow { usedPercentage = 88, observedAt = now.ToString("o") } };
+                var actual = ClaudeUsageDisplay.FromAutomatic(sample, now, TimeZoneInfo.Utc);
+                host.SetPresentation(UsagePresentation.Create(new UsageState { status = "loading" }, now, TimeZoneInfo.Utc, actual));
+                window.UpdateUsage();
+                checks["settings_ultra_preview_tracks_verified_row_shape_without_copying_usage"] =
+                    !example.Claude.FiveHourNotApplicable && preview.Presentation.Claude.FiveHourNotApplicable
+                    && preview.Presentation.Claude.PlanText == "Ultra" && preview.Presentation.Claude.WeeklyRemaining == 59
+                    && actual.WeeklyRemaining == 12 && host.Prefs.BadgeLayout.Height == 209;
             }
         }
 

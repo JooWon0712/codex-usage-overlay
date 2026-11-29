@@ -41,11 +41,12 @@ namespace PersonalUsageOverlay
         {
             base.OnPaint(e);
             using (var fill = new SolidBrush(CanvasColor)) e.Graphics.FillRectangle(fill, ClientRectangle);
+            var visibleLayout = BadgeLayoutSettings.ForPresentation(layout, presentation);
             float margin = 16 * UiScale;
-            float verticalMargin = Math.Max(6 * UiScale, Math.Min(margin, (Height - layout.Height * UiScale) / 2));
-            float scale = Math.Min(UiScale, Math.Min((Width - 2 * margin) / layout.Width, (Height - 2 * verticalMargin) / layout.Height));
+            float verticalMargin = Math.Max(6 * UiScale, Math.Min(margin, (Height - visibleLayout.Height * UiScale) / 2));
+            float scale = Math.Min(UiScale, Math.Min((Width - 2 * margin) / visibleLayout.Width, (Height - 2 * verticalMargin) / visibleLayout.Height));
             if (scale <= 0) return;
-            int width = (int)Math.Round(layout.Width * scale), height = (int)Math.Round(layout.Height * scale);
+            int width = (int)Math.Round(visibleLayout.Width * scale), height = (int)Math.Round(visibleLayout.Height * scale);
             BadgeRenderer.Draw(e.Graphics, new Rectangle((Width - width) / 2, (Height - height) / 2, width, height), scale, theme, presentation, layout, Icons);
         }
     }

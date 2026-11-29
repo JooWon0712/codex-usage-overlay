@@ -125,7 +125,7 @@ namespace PersonalUsageOverlay
             AddLabel(overlayPage, "Claude Code", OverlayInset, 415, OverlayContentWidth, 20, 14, true);
             AddOption(claudeChoice, "한도 표시", OverlayInset, 435, 268);
             claudeChoice.AccessibleName = "Claude Code 한도 표시";
-            claudeIntro.Text = "이 PC의 Claude Code CLI에 로그인된 구독 계정의 5시간·주간 한도를 조회합니다.\n켜면 바로 확인하고 이후 보통 15분마다 자동으로 갱신합니다. 데스크톱 앱 없이도 동작합니다.";
+            claudeIntro.Text = "이 PC의 Claude Code CLI에 로그인된 구독 계정의 사용 한도를 조회합니다.\n켜면 바로 확인하고 이후 보통 15분마다 자동으로 갱신합니다. 데스크톱 앱 없이도 동작합니다.";
             claudeChoice.AccessibleDescription = claudeIntro.Text;
             claudeIntro.SetBounds(OverlayInset, 465, OverlayContentWidth, 34); claudeIntro.Font = new Font(Font.FontFamily, 11, GraphicsUnit.Pixel);
             AddUi(overlayPage, claudeIntro);
@@ -334,6 +334,9 @@ namespace PersonalUsageOverlay
             transparencyStatus.Text="배경 투명도 · "+(transparencyChoice.Value * 10)+"%"+(SystemInformation.HighContrast?" · 고대비에서는 불투명"
                 : BadgeTextColors.Resolve(app.Theme,transparencyChoice.Value*10,false).Bright?" · 밝은 글자":" · 진한 글자");
             var claude = (app.Presentation == null ? null : app.Presentation.Claude) ?? ClaudeUsageDisplay.Awaiting;
+            bool sampleWeeklyOnly = claudeChoice.Checked && claude.FiveHourNotApplicable;
+            if (preview.Presentation.Claude.FiveHourNotApplicable != sampleWeeklyOnly)
+                preview.Presentation = UsagePresentation.CreatePreview(app.StartedAt, TimeZoneInfo.Local, sampleWeeklyOnly);
             string status = claudeChoice.Checked ? "실제 Claude Code · " + claude.Status : String.Empty;
             if (claudeStatus.Text != status) claudeStatus.Text = status;
             string setupHint = claudeChoice.Checked ? (claude.SetupHint ?? String.Empty) : String.Empty;

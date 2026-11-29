@@ -121,6 +121,36 @@ namespace PersonalUsageOverlay
             CheckCompactResetIcons(checks, UsagePresentation.CreatePreview(now.AddHours(14), TimeZoneInfo.Utc));
             CheckCompactPercentAlignment(checks, now);
             CheckServiceIcons(checks, normal);
+            CheckUltraWeekly(checks, now);
+        }
+
+        private static void CheckUltraWeekly(Dictionary<string, bool> checks, DateTimeOffset now)
+        {
+            var usage = UsagePresentation.CreatePreview(now, TimeZoneInfo.Utc, claudeWeeklyOnly: true);
+            var options = new BadgeLayoutSettings { ShowClaude = true };
+            var detailed = BadgeLayoutSettings.ForPresentation(options, usage);
+            using (var surface = BadgeRenderer.CreateSurfaceBitmap(new Size(detailed.Width, detailed.Height), 1f, VisualTheme.Dark, usage, options))
+            {
+                Color purple = SystemInformation.HighContrast ? VisualTheme.For(true, true).Text : Color.FromArgb(0xc3, 0xab, 0xdd);
+                int meter = detailed.CodexHeight + BadgeLayoutSettings.DetailedClaudeMeterY + detailed.MeterHeight / 2;
+                checks["badge_ultra_weekly_meter_occupies_the_first_claude_row"] =
+                    At(surface, detailed.ContentPadding + 30, meter, 1f) == purple.ToArgb();
+            }
+
+            options.Compact = true;
+            var compact = BadgeLayoutSettings.ForPresentation(options, usage);
+            int bottom = compact.Height - BadgeLayoutSettings.CompactClaudeBottomPadding;
+            int planTop = compact.CodexHeight + (bottom - compact.CodexHeight) / 2;
+            using (var glyphs = BadgeRenderer.CreateGlyphBitmap(new Size(compact.Width, compact.Height), 1f, VisualTheme.Dark, usage, options))
+            using (var graphics = Graphics.FromImage(glyphs))
+            using (var font = new Font("Segoe UI", BadgeLayoutSettings.ResetFontSize, FontStyle.Regular, GraphicsUnit.Pixel))
+            {
+                checks["badge_ultra_compact_weekly_reset_and_plan_fit_in_the_shorter_badge"] =
+                    CompactResetIconAndTime(glyphs, graphics, font, 1f, compact.CodexHeight, bottom,
+                        compact.Width - BadgeLayoutSettings.DetailedPadding, usage.Claude.WeeklyCompactReset)
+                    && HasGlyph(glyphs, Rectangle.FromLTRB(BadgeLayoutSettings.DetailedPadding, planTop, 95, bottom))
+                    && !HasGlyph(glyphs, Rectangle.FromLTRB(0, bottom, compact.Width, compact.Height));
+            }
         }
 
         private static void CheckCompactPercentAlignment(Dictionary<string, bool> checks, DateTimeOffset now)
